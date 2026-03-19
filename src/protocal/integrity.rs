@@ -33,20 +33,23 @@ pub fn prepare_message_for_hmac(original_message: &[u8], integrity_pos: usize) -
     // 원본 메시지에서 MESSAGE-INTEGRITY 앞부분까지 복사
     let mut message_for_hmac = original_message[..integrity_pos].to_vec();
 
-    // 2. 원본 헤더의 속성 길이 (3, 4번째 바이트)를 읽음
-    let original_attr_len = u16::from_be_bytes([
-        message_for_hmac[2],
-        message_for_hmac[3],
-    ]);
+    // // 2. 원본 헤더의 속성 길이 (3, 4번째 바이트)를 읽음
+    // let original_attr_len = u16::from_be_bytes([
+    //     message_for_hmac[2],
+    //     message_for_hmac[3],
+    // ]);
 
-    // 3. HMAC 계산에 사용할 새로운 길이를 계산
-    let new_attr_len = original_attr_len - MSG_INTEGRITY_LEN;
-    let new_len_bytes = new_attr_len.to_be_bytes();
+    // // 3. HMAC 계산에 사용할 새로운 길이를 계산
+    // let new_attr_len = original_attr_len - MSG_INTEGRITY_LEN;
+    // let new_len_bytes = new_attr_len.to_be_bytes();
 
-    // 4. 복사된 데이터의 길이 필드를 새로운 길이로 덮어씀
-    message_for_hmac[2] = new_len_bytes[0];
-    message_for_hmac[3] = new_len_bytes[1];
-
+    // // 4. 복사된 데이터의 길이 필드를 새로운 길이로 덮어씀
+    // message_for_hmac[2] = new_len_bytes[0];
+    // message_for_hmac[3] = new_len_bytes[1];
+    let new_attr_len = (integrity_pos as u16 + MSG_INTEGRITY_LEN) - 20; // 20은 HMAC 값의 길이
+    let len_bytes = (new_attr_len as u16).to_be_bytes();
+    message_for_hmac[2] = len_bytes[0];
+    message_for_hmac[3] = len_bytes[1];
     // 5. 수정된 메시지 데이터 반환
     message_for_hmac
 }

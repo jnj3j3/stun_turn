@@ -1,13 +1,13 @@
-use std::env;
-use std::{ net::{Ipv4Addr, SocketAddr}, sync::Arc, time::{Instant}};
-use bytes::{Bytes};
-use tokio::{
-    net::{ UdpSocket},
-    sync::mpsc
-};
+use bytes::Bytes;
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
-
+use std::env;
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::Instant,
+};
+use tokio::{net::UdpSocket, sync::mpsc};
 
 pub struct Allocation {
     pub client_addr: SocketAddr,
@@ -47,18 +47,18 @@ pub const FINGERPRINT_XOR_VALUE: u32 = 0x5354554e;
 // --- 기타 상수 ---
 pub const MAGIC_COOKIE: u32 = 0x2112A442;
 pub const CODE_UNAUTHORIZED: u16 = 401; //인증 실패 코드
-pub static SERVER_PUBLIC_IP:Lazy<Ipv4Addr> = Lazy::new(||{
-    match env::var("SERVER_PUBLIC_IP"){
-        Ok(val)=> val.parse::<Ipv4Addr>().unwrap_or(Ipv4Addr::new(127,0,0,1)),
-        Err(_)=> Ipv4Addr::new(127,0,0,1),
-    }
+pub static SERVER_PUBLIC_IP: Lazy<Ipv4Addr> = Lazy::new(|| match env::var("SERVER_PUBLIC_IP") {
+    Ok(val) => val
+        .parse::<Ipv4Addr>()
+        .unwrap_or(Ipv4Addr::new(127, 0, 0, 1)),
+    Err(_) => Ipv4Addr::new(127, 0, 0, 1),
 });
 pub const MAX_ALLOCATION: usize = 1000; //최대 할당 수
 pub const ALLOCATION_TIMEOUT: u64 = 600; //할당 타임아웃(초)
 
 //사용자 데이터베이스입니다. 이후 DB 연동으로 수정이 필요합니다.
-pub static USER_DB: Lazy<DashMap<String, String>> =Lazy::new(|| {
+pub static USER_DB: Lazy<DashMap<String, String>> = Lazy::new(|| {
     let m = DashMap::new();
-    m.insert("user".to_string(),"pass".to_string());
+    m.insert("user".to_string(), "pass".to_string());
     m
 });
