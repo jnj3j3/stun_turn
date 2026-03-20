@@ -131,12 +131,11 @@ pub fn add_nonce_attr(buf: &mut BytesMut, nonce: String) {
 }
 
 pub fn add_fingerprint_attr(buf: &mut BytesMut) {
-    buf.put_u16(ATTR_FINGERPRINT);
-    buf.put_u16(4); // length
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(&buf[..]);
-
     let crc = hasher.finalize() ^ 0x5354554E;
+    buf.put_u16(ATTR_FINGERPRINT);
+    buf.put_u16(4); // length
     buf.put_u32(crc); // 마지막 4B 추가
 }
 
@@ -185,10 +184,10 @@ pub fn add_data_attr(buf: &mut BytesMut, data: Bytes) {
 }
 
 pub fn add_message_integrity_attr(key: &[u8], message: &mut BytesMut) {
-    message.put_u16(ATTR_MESSAGE_INTEGRITY);
-    message.put_u16(20); // length
     let mut mac = Hmac::<Sha1>::new_from_slice(key).expect("HMAC can take key of any size");
     mac.update(&message[..]);
     let integrity = mac.finalize().into_bytes();
+    message.put_u16(ATTR_MESSAGE_INTEGRITY);
+    message.put_u16(20); // length
     message.extend_from_slice(&integrity);
 }
