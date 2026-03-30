@@ -1,6 +1,6 @@
 use crate::handler::handle::handle_request;
 use crate::utils::consts::*;
-use bytes::{Buf, BytesMut};
+use bytes::BytesMut;
 use dashmap::DashMap;
 use dotenv::dotenv;
 use std::env;
@@ -62,7 +62,7 @@ pub async fn initialize() -> Result<(), Box<dyn std::error::Error>> {
                     Err(e) => {
                         eprintln!("Failed to receive data: {}",e);
                         cancel_token.cancel();
-                        break;
+                        continue;
                     }
                 }
             },

@@ -13,6 +13,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
+use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 
 pub async fn handle_request(
@@ -43,6 +44,9 @@ pub async fn handle_request(
         ALLOCATE_REQUEST => {
             handle_allocate_request(reader, request, client_addr, transaction_id, state).await
         }
+        REFRESH_REQUEST => {
+            handle_refresh_request(reader, request, client_addr, transaction_id, state).await
+        }
         SEND_INDICATION => handle_send_indication(reader, client_addr, state).await,
         _ => return Err(format!("Unknown message type: {:04x}", msg_type)),
     }
@@ -69,14 +73,13 @@ pub async fn handle_binding_request(
     Ok(())
 }
 
-pub async fn handle_allocate_request(
+pub async fn handle_refresh_request(
     mut attributes: Bytes,
     original_message: Bytes,
     client_addr: SocketAddr,
     transaction_id: Bytes,
     state: Arc<ServerState>,
 ) -> Result<(), String> {
-    //인증
     let ((username, realm, nonce, message_integrity), integrity_pos) =
         match parse_allocate_attributes(&mut attributes, &original_message) {
             Ok(vals) => vals,
@@ -91,15 +94,6 @@ pub async fn handle_allocate_request(
                 return Ok(());
             }
         };
-    println!(
-        "Parsed ALLOCATE attributes for {}: username={}, realm={}, nonce={}, message_integrity={:?}, integrity_pos={}",
-        client_addr,
-        username,
-        realm,
-        nonce,
-        hex::encode(&message_integrity),
-        integrity_pos
-    );
     //username이 userdb에 있는지 확인하는 코드입니다.
     //이후 db 연동이 필요합니다.
     let password = match USER_DB.get(&username) {
@@ -123,14 +117,93 @@ pub async fn handle_allocate_request(
         }
         return Ok(());
     }
-    println!("message integrity verified for {}", client_addr);
+    let allocation = match state.allocations.get(&client_addr) {
+        Some(alloc) => alloc.value().clone(),
+        None => {
+            return Err("No allocation found for client".to_string());
+        }
+    };
+    //새로운 만료 시간 계산
+    let new_expiry = Instant::now() + Duration::from_secs(ALLOCATION_TIMEOUT);
+    //할당 정보 업데이트
+
+    allocation.write().await.expiry = new_expiry;
+    //성공 응답 전송
+    let mut response = build_header(REFRESH_SUCCESS_RESPONSE, &transaction_id);
+    add_lifetime_attr(&mut response);
+    let response_len = (response.len() - 20) as u16;
+    response[2..4].copy_from_slice(&response_len.to_be_bytes());
+    if let Err(e) = state.main_socket.send_to(&response, client_addr).await {
+        return Err(format!(
+            "Failed to send REFRESH response to {}: {}",
+            client_addr, e
+        ));
+    };
+    Ok(())
+}
+
+pub async fn handle_allocate_request(
+    mut attributes: Bytes,
+    original_message: Bytes,
+    client_addr: SocketAddr,
+    transaction_id: Bytes,
+    state: Arc<ServerState>,
+) -> Result<(), String> {
+    //인증
+    let ((username, realm, nonce, message_integrity), integrity_pos) =
+        match parse_allocate_attributes(&mut attributes, &original_message) {
+            Ok(vals) => vals,
+            Err(e) => {
+                eprint!("Authentication parsing failed for {}: {}", client_addr, e);
+                //오류 응답 전송
+                let response = error_response_with_realm_nonce(&transaction_id, &"example.org");
+                if let Err(e) = state.main_socket.send_to(&response, client_addr).await {
+                    eprintln!("Failed to send error response to {}: {}", client_addr, e);
+                    return Err("Failed to send error response".to_string());
+                }
+                return Ok(());
+            }
+        };
+    // println!(
+    //     "Parsed ALLOCATE attributes for {}: username={}, realm={}, nonce={}, message_integrity={:?}, integrity_pos={}",
+    //     client_addr,
+    //     username,
+    //     realm,
+    //     nonce,
+    //     hex::encode(&message_integrity),
+    //     integrity_pos
+    // );
+    //username이 userdb에 있는지 확인하는 코드입니다.
+    //이후 db 연동이 필요합니다.
+    let password = match USER_DB.get(&username) {
+        Some(p) => p.value().clone(),
+        None => return Err("Unknown username".to_string()),
+    };
+
+    //HMAC-SHA1으로 message_integrity 검증
+    let key = md5::compute(format!("{}:{}:{}", username, realm, password).as_bytes());
+    let message_for_hmac = prepare_message_for_hmac(&original_message, integrity_pos);
+    // println!(
+    //     "Prepared message for HMAC: {}",
+    //     hex::encode(&message_for_hmac)
+    // );
+    if !verify_message_integrity(&key.0, &message_for_hmac, &message_integrity) {
+        eprintln!("Message integrity verification failed for {}", client_addr);
+        let response = error_response_with_realm_nonce(&transaction_id, &realm);
+        if let Err(e) = state.main_socket.send_to(&response, client_addr).await {
+            eprintln!("Failed to send error response to {}: {}", client_addr, e);
+            return Err("Failed to send error response".to_string());
+        }
+        return Ok(());
+    }
+    // println!("message integrity verified for {}", client_addr);
     //relay socket 생성
     //할당마다 새 소켓을 생성하는 방식입니다.
     //이후 로드 밸런싱을 고려한 소켓 재사용 방식을 고려할 수 있습니다.
     let (relay_addr, allocation) = match state.allocations.entry(client_addr) {
         Entry::Occupied(e) => {
             let existing = e.get().clone();
-            let port = existing.relay_socket.local_addr().unwrap().port();
+            let port = existing.lock().relay_socket.local_addr().unwrap().port();
             let addr = SocketAddr::new(IpAddr::V4(*SERVER_PUBLIC_IP), port);
             println!(
                 "Existing allocation found for {}, relay address: {}",
@@ -215,9 +288,6 @@ pub async fn handle_allocate_request(
     add_xor_mapped_address_attr(&mut response, client_addr);
     add_relayed_address_attr(&mut response, relay_addr);
     add_lifetime_attr(&mut response);
-    //integrity를 위해 length 업데이트
-    let response_len = (response.len() - 20) as u16;
-    response[2..4].copy_from_slice(&response_len.to_be_bytes());
     add_message_integrity_attr(&key.0, &mut response);
     //length 업데이트 (fingerprint length(8) - header length(20))
     let final_len = (response.len() + 8 - 20) as u16;

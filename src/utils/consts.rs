@@ -2,6 +2,7 @@ use bytes::Bytes;
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
 use std::env;
+use std::sync::RwLock;
 use std::{
     net::{Ipv4Addr, SocketAddr},
     sync::Arc,
@@ -17,7 +18,7 @@ pub struct Allocation {
 }
 
 pub struct ServerState {
-    pub allocations: DashMap<SocketAddr, Arc<Allocation>>, // username -> Allocation
+    pub allocations: DashMap<SocketAddr, Arc<RwLock<Allocation>>>, // username -> Allocation
     pub main_socket: Arc<UdpSocket>,
 }
 
@@ -29,6 +30,8 @@ pub const ALLOCATE_REQUEST: u16 = 0x0003;
 pub const ALLOCATE_SUCCESS_RESPONSE: u16 = 0x0103;
 pub const SEND_INDICATION: u16 = 0x0016;
 pub const DATA_INDICATION: u16 = 0x0017;
+pub const REFRESH_REQUEST: u16 = 0x0004;
+pub const REFRESH_SUCCESS_RESPONSE: u16 = 0x0104;
 // --- STUN 속성 타입 상수 ---
 pub const ATTR_USERNAME: u16 = 0x0006;
 pub const ATTR_MESSAGE_INTEGRITY: u16 = 0x0008;
@@ -46,6 +49,7 @@ pub const FINGERPRINT_XOR_VALUE: u32 = 0x5354554e;
 
 // --- 기타 상수 ---
 pub const MAGIC_COOKIE: u32 = 0x2112A442;
+pub const MAGIC_COOKIE_16: u16 = 0x2112; // MAGIC_COOKIE의 상위 16비트
 pub const CODE_UNAUTHORIZED: u16 = 401; //인증 실패 코드
 pub static SERVER_PUBLIC_IP: Lazy<Ipv4Addr> = Lazy::new(|| match env::var("SERVER_PUBLIC_IP") {
     Ok(val) => val
